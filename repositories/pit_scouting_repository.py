@@ -10,26 +10,34 @@ class PitScoutingRepository:
     def _from_row(row):
         return PitScoutingModel(
             team_number=row["team_number"],
-            robot_weight=row["robot_weight"],
+            robot_width=row["robot_width"],
             robot_length=row["robot_length"],
             robot_height=row["robot_height"],
             can_climb=bool(row["can_climb"]),
             drive_train_type=row["drive_train_type"],
             shooter_type=row["shooter_type"],
-            max_fuel_capacity=row["max_fuel_capacity"]
+            max_fuel_capacity=row["max_fuel_capacity"],
+            navigates_bump=bool(row["navigates_bump"]),
+            navigates_trench=bool(row["navigates_trench"]),
+            has_auto=bool(row["has_auto"]),
+            score_while_moving=bool(row["score_while_moving"])
         )
 
     @staticmethod
     def _values(team: PitScoutingModel):
         return (
             team.team_number,
-            team.robot_weight,
+            team.robot_width,
             team.robot_length,
             team.robot_height,
             team.can_climb,
             team.drive_train_type,
             team.shooter_type,
-            team.max_fuel_capacity
+            team.max_fuel_capacity,
+            team.navigates_bump,
+            team.navigates_trench,
+            team.has_auto,
+            team.score_while_moving
         )
 
     def add(self, team: PitScoutingModel):
@@ -38,9 +46,10 @@ class PitScoutingRepository:
                 connection.execute(
                     """
                     INSERT INTO pit_scouting (
-                        team_number, robot_weight, robot_length, robot_height,
-                        can_climb, drive_train_type, shooter_type, max_fuel_capacity
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        team_number, robot_width, robot_length, robot_height,
+                        can_climb, drive_train_type, shooter_type, max_fuel_capacity,
+                        navigates_bump, navigates_trench, has_auto, score_while_moving
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     self._values(team)
                 )
@@ -61,8 +70,9 @@ class PitScoutingRepository:
                 connection.execute(
                     """
                     UPDATE pit_scouting
-                    SET team_number = ?, robot_weight = ?, robot_length = ?, robot_height = ?,
-                        can_climb = ?, drive_train_type = ?, shooter_type = ?, max_fuel_capacity = ?
+                    SET team_number = ?, robot_width = ?, robot_length = ?, robot_height = ?,
+                        can_climb = ?, drive_train_type = ?, shooter_type = ?, max_fuel_capacity = ?,
+                        navigates_bump = ?, navigates_trench = ?, has_auto = ?, score_while_moving = ?
                     WHERE team_number = ?
                     """,
                     (*self._values(updated_team), team_number)

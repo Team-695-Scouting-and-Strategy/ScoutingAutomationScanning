@@ -48,14 +48,17 @@ class DashboardController:
             bool(random.randint(0, 1)),
             random.randint(0, 3),
             random.randint(0, 3),
-            random.randint(10, 50)
+            random.randint(10, 50),
+            bool(random.randint(0, 1)),
+            bool(random.randint(0, 1)),
+            bool(random.randint(0, 1)),
+            bool(random.randint(0, 1))
         )
         self.pit_scouting_repository.add(team_pit_scouting)
-        
-                
-
-    
 
 
 
-    
+
+
+
+

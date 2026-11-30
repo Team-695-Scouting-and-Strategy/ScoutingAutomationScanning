@@ -37,15 +37,6 @@ def get_connection():
 def initialize_database():
     with closing(get_connection()) as connection:
         with connection:
-            tables = {
-                row["name"]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                )
-            }
-            if "matches" in tables and "match_scouting" not in tables:
-                connection.execute("ALTER TABLE matches RENAME TO match_scouting")
-
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS match_scouting (
@@ -69,13 +60,17 @@ def initialize_database():
                 CREATE TABLE IF NOT EXISTS pit_scouting (
                     id INTEGER PRIMARY KEY,
                     team_number INTEGER NOT NULL,
-                    robot_weight REAL NOT NULL,
+                    robot_width REAL NOT NULL,
                     robot_length REAL NOT NULL,
                     robot_height REAL NOT NULL,
                     can_climb BOOLEAN NOT NULL,
                     drive_train_type INTEGER NOT NULL,
                     shooter_type INTEGER NOT NULL,
                     max_fuel_capacity INTEGER NOT NULL,
+                    navigates_bump BOOLEAN NOT NULL,
+                    navigates_trench BOOLEAN NOT NULL,
+                    has_auto BOOLEAN NOT NULL,
+                    score_while_moving BOOLEAN NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """

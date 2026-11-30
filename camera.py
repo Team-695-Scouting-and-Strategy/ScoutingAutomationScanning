@@ -8,6 +8,8 @@ import zxingcpp
 
 class Camera:
     SCAN_CONFIRM_SECONDS = 0.5
+    CAPTURE_WIDTH = 1920
+    CAPTURE_HEIGHT = 1080
 
     def __init__(self, parent, on_scan=None):
         self.parent = parent
@@ -20,7 +22,7 @@ class Camera:
         self.after_id = None
         self.preview_image = None
         self.camera_options = {}
-        self.pending_qr_text = None
+        self.pending_qr_bytes = None
         self.qr_detected_at = None
         self.scan_status = None
 
@@ -124,8 +126,17 @@ class Camera:
             self.preview_label.configure(image="", text="Camera unavailable")
             return
 
-        self.status.configure(text=f"Showing Camera {camera_id}")
-        self.pending_qr_text = None
+        self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.CAPTURE_WIDTH)
+        self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.CAPTURE_HEIGHT)
+
+        self.status.configure(
+            text=(
+                f"Showing Camera {camera_id} "
+                f"({int(self.capture.get(cv2.CAP_PROP_FRAME_WIDTH))}x"
+                f"{int(self.capture.get(cv2.CAP_PROP_FRAME_HEIGHT))})"
+            )
+        )
+        self.pending_qr_bytes = None
         self.qr_detected_at = None
         self.scan_status = None
         self.after_id = self.window.after(15, self._update_preview)
@@ -147,7 +158,7 @@ class Camera:
             formats=zxingcpp.BarcodeFormat.QRCode,
         )
         barcode = barcodes[0] if barcodes else None
-        qr_text = barcode.text if barcode else None
+        qr_bytes = bytes(barcode.bytes) if barcode else None
 
         if barcode:
             position = barcode.position
@@ -166,19 +177,19 @@ class Camera:
                     3,
                 )
 
-        if qr_text:
-            if qr_text != self.pending_qr_text:
-                self.pending_qr_text = qr_text
+        if qr_bytes:
+            if qr_bytes != self.pending_qr_bytes:
+                self.pending_qr_bytes = qr_bytes
                 self.qr_detected_at = time.monotonic()
             elif time.monotonic() - self.qr_detected_at >= self.SCAN_CONFIRM_SECONDS:
                 self.status.configure(text="QR code scanned.")
                 self.close()
                 if self.on_scan is not None:
-                    self.on_scan(qr_text)
+                    self.on_scan(qr_bytes)
                 return
             self._set_scan_status("QR code detected. Hold it steady...")
         else:
-            self.pending_qr_text = None
+            self.pending_qr_bytes = None
             self.qr_detected_at = None
             self._set_scan_status("Center a QR code in the camera view.")
 
@@ -188,7 +199,7 @@ class Camera:
             preview_frame = cv2.resize(
                 frame,
                 (preview_width, preview_height),
-                interpolation=cv2.INTER_AREA,
+                interpolation=cv2.INTER_LINEAR,
             )
         else:
             preview_frame = frame
@@ -219,7 +230,7 @@ class Camera:
         if self.capture is not None:
             self.capture.release()
             self.capture = None
-        self.pending_qr_text = None
+        self.pending_qr_bytes = None
         self.qr_detected_at = None
 
     def close(self):

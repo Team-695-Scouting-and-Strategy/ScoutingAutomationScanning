@@ -60,6 +60,9 @@ class MainApplication(ctk.CTk):
         self.frames["Add Team"].edit_team(team_number)
         self.select_frame("Add Team")
 
+    def show_main_menu(self):
+        self.select_frame("Dashboard")
+
 if __name__ == "__main__":
     initialize_database()
     app = MainApplication()

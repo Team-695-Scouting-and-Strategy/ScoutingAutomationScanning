@@ -1,0 +1,83 @@
+name: Build Scouting App EXE
+
+description: Builds the Scouting App with either PyInstaller or Nuitka using Python 3.14.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Build tool
+        required: true
+        type: choice
+        options:
+          - quick
+          - optimized
+        default: quick
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Upgrade pip and install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if (Test-Path requirements.txt) { pip install -r requirements.txt }
+
+      - name: Install PyInstaller
+        if: inputs.build_type == 'quick'
+        run: python -m pip install pyinstaller
+
+      - name: Install Nuitka
+        if: inputs.build_type == 'optimized'
+        run: python -m pip install nuitka
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Build with PyInstaller
+        if: inputs.build_type == 'quick'
+        run: pyinstaller --onefile --clean --noconsole --collect-all customtkinter --name ScoutingApp app.py
+
+      - name: Build with Nuitka
+        if: inputs.build_type == 'optimized'
+        run: |
+          python -m nuitka `
+            --onefile `
+            --windows-console-mode=disable `
+            --msvc=latest `
+            --enable-plugin=tk-inter `
+            --include-package-data=customtkinter `
+            --assume-yes-for-downloads `
+            --product-name="Scouting App" `
+            --company-name="Team 695" `
+            --output-dir=dist `
+            --output-filename=ScoutingApp.exe `
+            --product-version=0.0.1 `
+            app.py
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-executable-${{ inputs.build_type }}
+          path: dist/ScoutingApp.exe
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: dist/ScoutingApp.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

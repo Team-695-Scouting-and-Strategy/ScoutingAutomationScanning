@@ -1,17 +1,18 @@
-import base64
+import queue
+import threading
 import time
 import tkinter as tk
 
 import cv2
+from cv2_enumerate_cameras import enumerate_cameras
 import customtkinter as ctk
+from PIL import Image, ImageTk
 import zxingcpp
 
 class Camera:
     SCAN_CONFIRM_SECONDS = 0.5
-    CAPTURE_WIDTH = 1920
-    CAPTURE_HEIGHT = 1080
-    QR_DECODE_INTERVAL = 5
-    PREVIEW_JPEG_QUALITY = 75
+    CAPTURE_WIDTH = 1280
+    CAPTURE_HEIGHT = 720
     PREVIEW_INTERVAL_MS = 33
 
     def __init__(self, parent, on_scan=None):
@@ -29,26 +30,56 @@ class Camera:
         self.qr_detected_at = None
         self.scan_status = None
         self.preview_frame_count = 0
+        self.refresh_in_progress = False
+        self.camera_discovery_queue = queue.Queue()
+        self.discovery_poll_id = None
+
+        # Initialize capture worker synchronization fields.
+        self.frame_lock = threading.Lock()
+        self.latest_frame = None
+        self.stop_event = threading.Event()
+        self.qr_result = (None, None)
+        self.grab_thread = None
+        self.qr_thread = None
 
     @staticmethod
-    def list_cameras(max_index=6):
-        """Return camera indexes that OpenCV can open."""
-        available = []
-        consecutive_misses = 0
-        for camera_id in range(max_index):
-            device = cv2.VideoCapture(camera_id)
-            if device.isOpened():
-                device.set(cv2.CAP_PROP_FRAME_WIDTH, 320)
-                device.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
-                available.append(camera_id)
-                consecutive_misses = 0
-            else:
-                consecutive_misses += 1
-            device.release()
+    def list_cameras():
+        """Return unique CameraInfo objects from cv2_enumerate_cameras."""
+        try:
+            cameras = enumerate_cameras()
+        except Exception:
+            return []
 
-            if consecutive_misses >= 3:
-                break
-        return available
+        unique = []
+        seen_paths = set()
+        seen_indexes = set()
+
+        for camera in cameras:
+            path = getattr(camera, "path", None)
+            if path:
+                try:
+                    real_index = int(str(path).rsplit("video", 1)[1])
+                except (IndexError, ValueError):
+                    real_index = None
+                if real_index is not None:
+                    if path in seen_paths or real_index in seen_indexes:
+                        continue
+                    seen_paths.add(path)
+                    seen_indexes.add(real_index)
+
+                    camera.index = real_index
+                    camera.backend = getattr(cv2, "CAP_V4L2", cv2.CAP_ANY)
+            unique.append(camera)
+
+        if unique:
+            return unique
+
+        fallback = []
+        for camera in cameras:
+            if camera.index not in seen_indexes:
+                seen_indexes.add(camera.index)
+                fallback.append(camera)
+        return fallback
 
     def show_video(self):
         if self.window is not None and self.window.winfo_exists():
@@ -109,9 +140,44 @@ class Camera:
         self.refresh_cameras()
 
     def refresh_cameras(self):
+        if self.refresh_in_progress:
+            return
+
         self._release_camera()
-        camera_ids = self.list_cameras()
-        self.camera_options = {f"Camera {camera_id}": camera_id for camera_id in camera_ids}
+        self.refresh_in_progress = True
+        self.camera_menu.configure(values=["Searching for cameras..."], state="disabled")
+        self.preview_label.configure(image="", text="Searching for cameras...")
+        self.status.configure(text="Searching for cameras...")
+
+        def discover():
+            camera_ids = self.list_cameras()
+            self.camera_discovery_queue.put(camera_ids)
+
+        threading.Thread(target=discover, daemon=True).start()
+        self.discovery_poll_id = self.window.after(100, self._poll_camera_discovery)
+
+    def _poll_camera_discovery(self):
+        if self.window is None or not self.window.winfo_exists():
+            return
+
+        try:
+            camera_ids = self.camera_discovery_queue.get_nowait()
+        except queue.Empty:
+            self.window.after(100, self._poll_camera_discovery)
+            return
+
+        self._finish_camera_refresh(camera_ids)
+
+    def _finish_camera_refresh(self, camera_ids):
+        self.refresh_in_progress = False
+        if self.window is None or not self.window.winfo_exists():
+            return
+
+        self.camera_options = {}
+        for camera_info in camera_ids:
+            name = getattr(camera_info, "name", None) or f"Camera {camera_info.index}"
+            label = f"{name} ({camera_info.index})"
+            self.camera_options[label] = camera_info
 
         if not camera_ids:
             self.camera_menu.configure(values=["No cameras found"], state="disabled")
@@ -130,17 +196,24 @@ class Camera:
         if camera_id is not None:
             self._open_camera(camera_id)
 
-    def _open_camera(self, camera_id):
+    def _open_camera(self, camera_info):
         self._release_camera()
-        self.capture = cv2.VideoCapture(camera_id)
+        camera_id = camera_info.index
+        backend = getattr(camera_info, "backend", cv2.CAP_ANY)
+        self.capture = cv2.VideoCapture(camera_id, backend)
         if not self.capture.isOpened():
             self._release_camera()
             self.status.configure(text=f"Could not open Camera {camera_id}.")
             self.preview_label.configure(image="", text="Camera unavailable")
             return
 
+        self.capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.CAPTURE_WIDTH)
         self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.CAPTURE_HEIGHT)
+        try:
+            self.capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        except Exception:
+            pass
 
         self.status.configure(
             text=(
@@ -155,36 +228,25 @@ class Camera:
         self.preview_frame_count = 0
         self.last_barcode = None
         self.last_qr_bytes = None
-        self.after_id = self.window.after(self.PREVIEW_INTERVAL_MS, self._update_preview)
+        self.stop_event = threading.Event()
+        self.latest_frame = None
+        self.qr_result = (None, None)
+        self._start_workers()
+        self.after_id = self.window.after(33, self._update_preview)
 
     def _update_preview(self):
         self.after_id = None
         if self.window is None or not self.window.winfo_exists() or self.capture is None:
             return
 
-        success, frame = self.capture.read()
-        if not success:
-            self.status.configure(text="Unable to read from this camera.")
-            self._release_camera()
-            self.preview_label.configure(image="", text="Camera feed unavailable")
+        with self.frame_lock:
+            frame = None if self.latest_frame is None else self.latest_frame.copy()
+
+        if frame is None:
+            self.after_id = self.window.after(33, self._update_preview)
             return
 
-        self.preview_frame_count += 1
-        barcode = None
-        qr_bytes = None
-
-        if self.preview_frame_count % self.QR_DECODE_INTERVAL == 1:
-            barcodes = zxingcpp.read_barcodes(
-                frame,
-                formats=zxingcpp.BarcodeFormat.QRCode,
-            )
-            barcode = barcodes[0] if barcodes else None
-            qr_bytes = bytes(barcode.bytes) if barcode else None
-            self.last_barcode = barcode
-            self.last_qr_bytes = qr_bytes
-        elif hasattr(self, "last_qr_bytes"):
-            barcode = getattr(self, "last_barcode", None)
-            qr_bytes = self.last_qr_bytes
+        barcode, qr_bytes = self.qr_result
 
         if barcode:
             position = barcode.position
@@ -219,23 +281,20 @@ class Camera:
             preview_frame = cv2.resize(
                 frame,
                 (preview_width, preview_height),
-                interpolation=cv2.INTER_LINEAR,
+                interpolation=cv2.INTER_AREA,
             )
         else:
             preview_frame = frame
 
-        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.PREVIEW_JPEG_QUALITY]
-        result, image_data = cv2.imencode(".jpg", preview_frame, encode_param)
-        if result:
-            image = base64.b64encode(image_data).decode("ascii")
-            self.preview_image = self._photo_image(image)
+        rgb_frame = cv2.cvtColor(preview_frame, cv2.COLOR_BGR2RGB)
+        pil_image = Image.fromarray(rgb_frame)
+        try:
+            self.preview_image = ImageTk.PhotoImage(pil_image)
             self.preview_label.configure(image=self.preview_image, text="")
+        except tk.TclError:
+            self.preview_label.configure(image="", text="Unable to display camera preview")
 
-        self.after_id = self.window.after(self.PREVIEW_INTERVAL_MS, self._update_preview)
-
-    @staticmethod
-    def _photo_image(image_data):
-        return tk.PhotoImage(data=image_data)
+        self.after_id = self.window.after(33, self._update_preview)
 
     def _set_scan_status(self, text):
         if text != self.scan_status:
@@ -249,17 +308,79 @@ class Camera:
             except Exception:
                 pass
             self.after_id = None
+
+        if getattr(self, "stop_event", None) is not None:
+            self.stop_event.set()
+            for thread in (
+                getattr(self, "grab_thread", None),
+                getattr(self, "qr_thread", None),
+            ):
+                if thread is not None:
+                    thread.join(timeout=1.0)
+
+        self.grab_thread = None
+        self.qr_thread = None
+
         if self.capture is not None:
             self.capture.release()
             self.capture = None
+
+        self.latest_frame = None
+        self.qr_result = (None, None)
         self.pending_qr_bytes = None
         self.qr_detected_at = None
+        self.last_barcode = None
+        self.last_qr_bytes = None
+        self.preview_frame_count = 0
 
     def close(self):
         self._release_camera()
         if self.window is not None and self.window.winfo_exists():
+            if self.discovery_poll_id is not None:
+                try:
+                    self.window.after_cancel(self.discovery_poll_id)
+                except Exception:
+                    pass
+                self.discovery_poll_id = None
             self.window.destroy()
         self.window = None
+        self.refresh_in_progress = False
+
+    def _start_workers(self):
+        capture = self.capture
+        if capture is None:
+            return
+
+        def grab_loop():
+            while not self.stop_event.is_set():
+                success, frame = capture.read()
+                if not success:
+                    time.sleep(0.01)
+                    continue
+                with self.frame_lock:
+                    self.latest_frame = frame
+
+        def qr_loop():
+            while not self.stop_event.is_set():
+                with self.frame_lock:
+                    frame = None if self.latest_frame is None else self.latest_frame.copy()
+                if frame is None:
+                    time.sleep(0.01)
+                    continue
+
+                barcodes = zxingcpp.read_barcodes(
+                    frame,
+                    formats=zxingcpp.BarcodeFormat.QRCode,
+                )
+                barcode = barcodes[0] if barcodes else None
+                qr_bytes = bytes(barcode.bytes) if barcode else None
+                self.qr_result = (barcode, qr_bytes)
+                time.sleep(0.05)
+
+        self.grab_thread = threading.Thread(target=grab_loop, daemon=True, name="CameraGrab")
+        self.qr_thread = threading.Thread(target=qr_loop, daemon=True, name="CameraQR")
+        self.grab_thread.start()
+        self.qr_thread.start()
 
 
 

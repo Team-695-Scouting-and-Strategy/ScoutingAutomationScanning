@@ -10,6 +10,9 @@ class Camera:
     SCAN_CONFIRM_SECONDS = 0.5
     CAPTURE_WIDTH = 1920
     CAPTURE_HEIGHT = 1080
+    QR_DECODE_INTERVAL = 5
+    PREVIEW_JPEG_QUALITY = 75
+    PREVIEW_INTERVAL_MS = 33
 
     def __init__(self, parent, on_scan=None):
         self.parent = parent
@@ -25,16 +28,26 @@ class Camera:
         self.pending_qr_bytes = None
         self.qr_detected_at = None
         self.scan_status = None
+        self.preview_frame_count = 0
 
     @staticmethod
-    def list_cameras(max_index=10):
+    def list_cameras(max_index=6):
         """Return camera indexes that OpenCV can open."""
         available = []
+        consecutive_misses = 0
         for camera_id in range(max_index):
             device = cv2.VideoCapture(camera_id)
             if device.isOpened():
+                device.set(cv2.CAP_PROP_FRAME_WIDTH, 320)
+                device.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
                 available.append(camera_id)
+                consecutive_misses = 0
+            else:
+                consecutive_misses += 1
             device.release()
+
+            if consecutive_misses >= 3:
+                break
         return available
 
     def show_video(self):
@@ -139,7 +152,10 @@ class Camera:
         self.pending_qr_bytes = None
         self.qr_detected_at = None
         self.scan_status = None
-        self.after_id = self.window.after(15, self._update_preview)
+        self.preview_frame_count = 0
+        self.last_barcode = None
+        self.last_qr_bytes = None
+        self.after_id = self.window.after(self.PREVIEW_INTERVAL_MS, self._update_preview)
 
     def _update_preview(self):
         self.after_id = None
@@ -153,12 +169,22 @@ class Camera:
             self.preview_label.configure(image="", text="Camera feed unavailable")
             return
 
-        barcodes = zxingcpp.read_barcodes(
-            frame,
-            formats=zxingcpp.BarcodeFormat.QRCode,
-        )
-        barcode = barcodes[0] if barcodes else None
-        qr_bytes = bytes(barcode.bytes) if barcode else None
+        self.preview_frame_count += 1
+        barcode = None
+        qr_bytes = None
+
+        if self.preview_frame_count % self.QR_DECODE_INTERVAL == 1:
+            barcodes = zxingcpp.read_barcodes(
+                frame,
+                formats=zxingcpp.BarcodeFormat.QRCode,
+            )
+            barcode = barcodes[0] if barcodes else None
+            qr_bytes = bytes(barcode.bytes) if barcode else None
+            self.last_barcode = barcode
+            self.last_qr_bytes = qr_bytes
+        elif hasattr(self, "last_qr_bytes"):
+            barcode = getattr(self, "last_barcode", None)
+            qr_bytes = self.last_qr_bytes
 
         if barcode:
             position = barcode.position
@@ -169,13 +195,7 @@ class Camera:
                 position.bottom_left,
             ]
             for start, end in zip(corners, corners[1:] + corners[:1]):
-                cv2.line(
-                    frame,
-                    (start.x, start.y),
-                    (end.x, end.y),
-                    (60, 220, 80),
-                    3,
-                )
+                cv2.line(frame, (start.x, start.y), (end.x, end.y), (60, 220, 80), 3)
 
         if qr_bytes:
             if qr_bytes != self.pending_qr_bytes:
@@ -203,13 +223,15 @@ class Camera:
             )
         else:
             preview_frame = frame
-        encoded, image_data = cv2.imencode(".png", preview_frame)
-        if encoded:
+
+        encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), self.PREVIEW_JPEG_QUALITY]
+        result, image_data = cv2.imencode(".jpg", preview_frame, encode_param)
+        if result:
             image = base64.b64encode(image_data).decode("ascii")
             self.preview_image = self._photo_image(image)
             self.preview_label.configure(image=self.preview_image, text="")
 
-        self.after_id = self.window.after(15, self._update_preview)
+        self.after_id = self.window.after(self.PREVIEW_INTERVAL_MS, self._update_preview)
 
     @staticmethod
     def _photo_image(image_data):

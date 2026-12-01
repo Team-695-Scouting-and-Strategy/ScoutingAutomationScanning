@@ -189,13 +189,18 @@ class AddTeamView(ctk.CTkFrame):
             ctk.CTkLabel(self.pit_scouting_grid, text=heading, font=ctk.CTkFont(weight="bold")).grid(
                 row=0, column=col, sticky="w", padx=8, pady=6
             )
-
-        ctk.CTkLabel(self.pit_scouting_grid, text=str(pit_scouting.team_number)).grid(
+        ctk.CTkEntry(self.pit_scouting_grid, textvariable=tk.StringVar(value=str(pit_scouting.team_number)), state="readonly").grid(
             row=1, column=0, sticky="w", padx=8, pady=4
         )
-        ctk.CTkLabel(self.pit_scouting_grid, text=str(pit_scouting.robot_width)).grid(
+        ctk.CTkEntry(self.pit_scouting_grid, textvariable=tk.StringVar(value=str(pit_scouting.robot_width))).grid(
             row=1, column=1, sticky="w", padx=8, pady=4
         )
+        #ctk.CTkLabel(self.pit_scouting_grid, text=str(pit_scouting.team_number)).grid(
+        #    row=1, column=0, sticky="w", padx=8, pady=4
+        #)
+        #ctk.CTkLabel(self.pit_scouting_grid, text=str(pit_scouting.robot_width)).grid(
+        #    row=1, column=1, sticky="w", padx=8, pady=4
+        #)
         ctk.CTkLabel(self.pit_scouting_grid, text=str(pit_scouting.robot_length)).grid(
             row=1, column=2, sticky="w", padx=8, pady=4
         )
@@ -218,9 +223,11 @@ class AddTeamView(ctk.CTkFrame):
             width=100,
         )
         drive_train_menu.grid(row=1, column=4, sticky="w", padx=8, pady=4)
-        drive_train_menu.set(
-            DriveTrainType(pit_scouting.drive_train_type).name.title()
-        )
+        try:
+            drive_train_label = DriveTrainType(pit_scouting.drive_train_type).name.title()
+        except ValueError:
+            drive_train_label = DriveTrainType.OTHER.name.title()
+        drive_train_menu.set(drive_train_label)
 
         shooter_menu = ctk.CTkOptionMenu(
             self.pit_scouting_grid,
@@ -237,7 +244,11 @@ class AddTeamView(ctk.CTkFrame):
             width=100,
         )
         shooter_menu.grid(row=1, column=5, sticky="w", padx=8, pady=4)
-        shooter_menu.set(ShooterType(pit_scouting.shooter_type).name.title())
+        try:
+            shooter_label = ShooterType(pit_scouting.shooter_type).name.title()
+        except ValueError:
+            shooter_label = ShooterType.OTHER.name.title()
+        shooter_menu.set(shooter_label)
 
         ctk.CTkLabel(self.pit_scouting_grid, text=str(pit_scouting.max_fuel_capacity)).grid(
             row=1, column=6, sticky="w", padx=8, pady=4

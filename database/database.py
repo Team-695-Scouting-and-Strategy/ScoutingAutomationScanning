@@ -51,7 +51,8 @@ def initialize_database():
                     stuck_on_bump BOOLEAN NOT NULL,
                     other_problem BOOLEAN NOT NULL,
                     climbed BOOLEAN NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(team_number, match_number)
                 )
                 """
             )
@@ -59,7 +60,7 @@ def initialize_database():
                 """
                 CREATE TABLE IF NOT EXISTS pit_scouting (
                     id INTEGER PRIMARY KEY,
-                    team_number INTEGER NOT NULL,
+                    team_number INTEGER NOT NULL UNIQUE,
                     robot_width REAL NOT NULL,
                     robot_length REAL NOT NULL,
                     robot_height REAL NOT NULL,

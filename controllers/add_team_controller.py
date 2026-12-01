@@ -15,13 +15,21 @@ class AddTeamController:
 
         self.pit_scouting_data = None
         self.match_scouting_data = None
+        self.editing_team_number = None
     
     def open_camera(self):
         self.view.camera.show_video()
 
     def on_qr_scanned(self, qr_bytes):
-        qr_decoder = QRDecoder()
-        decoded = qr_decoder.decode(qr_bytes)
+        try:
+            qr_decoder = QRDecoder()
+            decoded = qr_decoder.decode(qr_bytes)
+        except (ValueError, TypeError) as error:
+            self.view.image_label.configure(image="", text="Invalid QR code")
+            self.view.image_label.image = None
+            self.view.camera_status.configure(text=f"Could not decode QR code: {error}")
+            self.view.set_save_enabled(False)
+            return
 
         pit_scouting = PitScoutingModel(
             team_number=decoded["team_number"],
@@ -66,28 +74,11 @@ class AddTeamController:
         self.view.set_save_enabled(True)
 
     def save_team_data(self):
-        if self.pit_scouting_data is not None:
-            existing_team = self.pit_scouting_repository.get_team(
-                self.pit_scouting_data.team_number
-            )
-            if existing_team is None:
-                self.pit_scouting_repository.add(self.pit_scouting_data)
-            else:
-                self.pit_scouting_repository.edit(
-                    self.pit_scouting_data.team_number,
-                    self.pit_scouting_data,
-                )
-
-        if self.match_scouting_data is not None:
-            for match in self.match_scouting_data:
-                match_id = self.match_scouting_repository.get_id_from_team_and_match_number(
-                    match.team_number,
-                    match.match_number,
-                )
-                if match_id is None:
-                    self.match_scouting_repository.add(match)
-                else:
-                    self.match_scouting_repository.edit(match_id, match)
+        self.match_scouting_repository.save_team_state(
+            pit_team=self.pit_scouting_data,
+            matches=self.match_scouting_data,
+            original_team_number=self.editing_team_number,
+        )
 
         self.reset_state()
         self.main_app.show_main_menu()
@@ -95,6 +86,7 @@ class AddTeamController:
     def reset_state(self):
         self.pit_scouting_data = None
         self.match_scouting_data = None
+        self.editing_team_number = None
         self.view.image_label.configure(text="No QR code captured")
         self.view.image_label.image = None
         self.view.camera_status.configure(text="")
@@ -104,6 +96,7 @@ class AddTeamController:
 
     # load existing team and draw in edit menu
     def load_team(self, team_number):
+        self.editing_team_number = team_number
         matches = self.match_scouting_repository.get_by_team_number(team_number)
         self.match_scouting_data = matches
         self.view.display_team_matches(matches)

@@ -95,3 +95,47 @@ def test_pit_repository_crud(temp_database):
 
     repository.remove(695)
     assert repository.get_team(695) is None
+
+
+def test_pit_only_team_is_enumerated(temp_database):
+    repository = PitScoutingRepository()
+    repository.add(make_pit_team(team_number=700))
+    assert repository.get_all_team_numbers() == [700]
+
+
+def test_save_team_state_removes_stale_matches(temp_database):
+    match_repository = MatchScoutingRepository()
+    pit_repository = PitScoutingRepository()
+
+    pit_repository.add(make_pit_team(team_number=695))
+    match_repository.add(make_match(team_number=695, match_number=1))
+    match_repository.add(make_match(team_number=695, match_number=2))
+
+    match_repository.save_team_state(
+        pit_team=make_pit_team(team_number=695),
+        matches=[make_match(team_number=695, match_number=2)],
+        original_team_number=695,
+    )
+
+    matches = match_repository.get_by_team_number(695)
+    assert len(matches) == 1
+    assert matches[0].match_number == 2
+
+
+def test_save_team_state_moves_team_on_edit(temp_database):
+    match_repository = MatchScoutingRepository()
+    pit_repository = PitScoutingRepository()
+
+    pit_repository.add(make_pit_team(team_number=695))
+    match_repository.add(make_match(team_number=695, match_number=12))
+
+    match_repository.save_team_state(
+        pit_team=make_pit_team(team_number=696),
+        matches=[make_match(team_number=696, match_number=12)],
+        original_team_number=695,
+    )
+
+    assert pit_repository.get_team(695) is None
+    assert match_repository.get_by_team_number(695) == []
+    assert pit_repository.get_team(696) is not None
+    assert match_repository.get_by_team_number(696)[0].match_number == 12

@@ -84,6 +84,7 @@ class PitScoutingRepository:
                 cursor = connection.execute(
                     """
                     SELECT * FROM pit_scouting
+                    ORDER BY team_number, id
                     """
                 )
                 return [self._from_row(row) for row in cursor.fetchall()]
@@ -98,3 +99,10 @@ class PitScoutingRepository:
                     (team_number,)
                 )
                 return self._from_row(row) if (row := cursor.fetchone()) is not None else None
+
+    def get_all_team_numbers(self):
+        with closing(get_connection()) as connection:
+            cursor = connection.execute(
+                "SELECT team_number FROM pit_scouting ORDER BY team_number"
+            )
+            return [row["team_number"] for row in cursor.fetchall()]

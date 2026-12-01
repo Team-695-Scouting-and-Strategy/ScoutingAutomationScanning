@@ -1,3 +1,4 @@
+import math
 import struct
 
 class QRDecoder:
@@ -29,15 +30,29 @@ class QRDecoder:
         ]
 
     def decode(self, blob):
+        if not isinstance(blob, (bytes, bytearray, memoryview)):
+            raise ValueError("QR payload must be bytes")
+        blob = bytes(blob)
+        if not blob:
+            raise ValueError("QR payload is empty")
+
         result = {}
         data = int.from_bytes(blob, byteorder="big")
         
         # extract num_matches byte
         num_matches = data & ((1 << 8)-1)
         data = data >> 8
-        
-        total_bits = sum(bits for _, _, bits in self.pit_scouting_schema) + num_matches*sum(bits for _, _, bits in self.match_schema)
+
+        pit_bits = sum(bits for _, _, bits in self.pit_scouting_schema)
+        match_bits = sum(bits for _, _, bits in self.match_schema)
+        total_bits = pit_bits + num_matches * match_bits
         total_bytes = (total_bits + 7) // 8
+
+        expected_bytes = total_bytes + 1
+        if len(blob) < expected_bytes:
+            raise ValueError(
+                f"QR payload length mismatch: got {len(blob)} bytes, expected at least {expected_bytes}"
+            )
         
         # get rid of trailing bits
         bits_remaining = (8*total_bytes)-total_bits
@@ -78,7 +93,18 @@ class QRDecoder:
                 data = data >> num_bits
             else:
                 raise ValueError(f"Unknown dtype: {data_type}")
-        
+
+        if result["team_number"] <= 0:
+            raise ValueError("Invalid team number")
+        if result["drive_train"] not in (0, 1, 2, 3):
+            raise ValueError("Invalid drive train value")
+        if result["shooter"] not in (0, 1, 2, 3):
+            raise ValueError("Invalid shooter value")
+
+        for field in ("robot_width", "robot_length", "robot_height"):
+            if not math.isfinite(result[field]) or result[field] < 0:
+                raise ValueError(f"Invalid {field}")
+
         return result
-        
+
 

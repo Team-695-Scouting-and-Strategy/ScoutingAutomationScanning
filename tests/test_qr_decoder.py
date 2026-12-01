@@ -1,5 +1,7 @@
 import struct
 
+import pytest
+
 from qr_decoder import QRDecoder
 
 
@@ -59,3 +61,30 @@ def test_decoder_decodes_pit_scouting_fields():
     assert decoded["robot_length"] == 28.5
     assert decoded["robot_height"] == 20.0
     assert decoded["matches"] == []
+
+
+def test_decoder_rejects_empty_payload():
+    with pytest.raises(ValueError):
+        QRDecoder().decode(b"")
+
+
+def test_decoder_rejects_truncated_payload():
+    decoder = QRDecoder()
+    values = {
+        "team_number": 695,
+        "can_climb": True,
+        "drive_train": 2,
+        "shooter": 1,
+        "has_auto": True,
+        "score_while_moving": False,
+        "navigates_bump": True,
+        "navigates_trench": False,
+        "max_fuel_capacity": 24,
+        "robot_width": 30.0,
+        "robot_length": 28.5,
+        "robot_height": 20.0,
+    }
+
+    valid = encode_pit_only(decoder, values)
+    with pytest.raises(ValueError):
+        decoder.decode(valid[:-1])

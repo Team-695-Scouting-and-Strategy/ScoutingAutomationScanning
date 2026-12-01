@@ -12,12 +12,13 @@ class DashboardController:
         self.view = view
     
     def display_teams(self):
-        teams = self.match_scouting_repository.get_all_teams()
-        
+        teams = set(self.match_scouting_repository.get_all_team_numbers())
+        teams.update(self.pit_scouting_repository.get_all_team_numbers())
+
         if not teams:
             self.view.show_no_teams_message()
         else:
-            for team_number in teams:
+            for team_number in sorted(teams):
                 self.view.add_team_row(team_number)
 
     def edit_team(self, team_number):

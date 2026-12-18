@@ -15,7 +15,7 @@ class MainApplication(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("Scouting App")
-        self.geometry("800x500")
+        self.geometry("1200x800")
         self.main_view = MainView(self, controller=self, view_names=VIEW_REGISTRY)
         self.main_view.pack(fill="both", expand=True)
 
